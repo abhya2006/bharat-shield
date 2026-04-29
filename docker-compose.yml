@@ -1,0 +1,150 @@
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: bharatshield-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "9092:9092"
+
+  redis:
+    image: redis:7-alpine
+    container_name: bharatshield-redis
+    ports:
+      - "6379:6379"
+
+  mongo:
+    image: mongo:7
+    container_name: bharatshield-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: bharatshield-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/bharatshield123
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j-data:/data
+
+  mysql:
+    image: mysql:8.4
+    container_name: bharatshield-mysql
+    environment:
+      MYSQL_DATABASE: bharatshield
+      MYSQL_ROOT_PASSWORD: Abhay@@07
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database/mysql-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  fraud-engine:
+    build: ./fraud-engine-python
+    container_name: bharatshield-fraud-engine
+    ports:
+      - "8000:8000"
+    environment:
+      FRAUD_ENGINE_API_KEY: bharatshield-internal-dev-key
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: bharatshield123
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      - redis
+      - neo4j
+
+  backend:
+    build: ./backend-springboot
+    container_name: bharatshield-backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/bharatshield?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: Abhay@@07
+      SPRING_DATASOURCE_DRIVER: com.mysql.cj.jdbc.Driver
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      FRAUD_ENGINE_URL: http://fraud-engine:8000
+      FRAUD_ENGINE_API_KEY: bharatshield-internal-dev-key
+      BHARATSHIELD_API_KEY: bharatshield-demo-key
+      BHARATSHIELD_JWT_SECRET: change-this-demo-secret-for-production-32-bytes
+      BHARATSHIELD_DEMO_USERNAME: admin
+      BHARATSHIELD_DEMO_PASSWORD: Bharat@123
+      APP_FRONTEND_ORIGIN: http://localhost:5173
+      CENTRAL_BLACKLIST_URL: http://central-blacklist-service:8090
+      CENTRAL_BLACKLIST_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_URL: redis://redis:6379
+      MONGO_URL: mongodb://mongo:27017/bharatshield
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      fraud-engine:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+      redis:
+        condition: service_started
+      mongo:
+        condition: service_started
+      neo4j:
+        condition: service_started
+
+  central-blacklist-service:
+    build: ./central-blacklist-service
+    container_name: bharatshield-central-blacklist
+    environment:
+      REDIS_URL: redis://redis:6379
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      BLACKLIST_KAFKA_GROUP: bharatshield-central-blacklist
+    ports:
+      - "8090:8090"
+    depends_on:
+      kafka:
+        condition: service_started
+      redis:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend-react
+      args:
+        VITE_API_BASE_URL: http://localhost:8080
+        VITE_BHARATSHIELD_API_KEY: bharatshield-demo-key
+    container_name: bharatshield-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysql-data:
+  mongo-data:
+  neo4j-data:

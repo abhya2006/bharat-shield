@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud-engine
+  namespace: bharatshield
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fraud-engine
+  template:
+    metadata:
+      labels:
+        app: fraud-engine
+    spec:
+      containers:
+        - name: fraud-engine
+          image: bharatshield/fraud-engine-python:1.0.0
+          env:
+            - name: FRAUD_ENGINE_API_KEY
+              value: bharatshield-internal-dev-key
+            - name: NEO4J_URI
+              value: bolt://neo4j:7687
+            - name: NEO4J_USERNAME
+              value: neo4j
+            - name: NEO4J_PASSWORD
+              value: bharatshield123
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraud-engine
+  namespace: bharatshield
+spec:
+  selector:
+    app: fraud-engine
+  ports:
+    - port: 8000
+      targetPort: 8000
